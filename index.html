@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Interest Loan Calculator</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            margin: 0; padding: 0;
+            background: #1a1a2e; color: #e0e0e0;
+        }
+        .container { display: flex; min-height: 100vh; }
+        .sidebar {
+            width: 360px; padding: 35px;
+            background: #16213e;
+            box-shadow: 2px 0 5px rgba(0,0,0,0.3);
+            overflow-y: auto; max-height: 100vh;
+        }
+        .main { flex: 1; padding: 35px; overflow-x: auto; }
+        h1 { margin-top: 0; color: #f39c12; font-size: 1.6em; }
+        h2 { font-size: 0.85em; color: #a0a0a0; margin: 12px 0 6px 0; font-weight: 600; }
+        p { color: #888; line-height: 1.4; font-size: 0.9em; }
+        select, input[type="number"], input[type="date"] {
+            width: 100%; padding: 8px 10px;
+            border: 1px solid #333; border-radius: 4px;
+            font-size: 13px; background: #0f0f23; color: #e0e0e0;
+        }
+        select:focus, input:focus { outline: none; border-color: #f39c12; }
+        .radio-group { display: flex; gap: 15px; margin-top: 5px; }
+        .radio-group label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 13px; }
+        .section-divider { border-top: 1px solid #333; margin: 20px 0; padding-top: 8px; }
+        table {
+            width: 100%; max-width: 850px; border-collapse: collapse;
+            background: #16213e; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+            border-radius: 4px; overflow: hidden;
+        }
+        th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #1a1a2e; }
+        th { background: #0f0f23; font-weight: 600; color: #888; }
+        tr.section-header td { background: #0f3460; font-weight: 600; color: #f39c12; }
+        tr.output-highlight td { background: #1e4620; font-weight: 500; }
+        @keyframes flash { 0% { background-color: #f39c12; color: #000; } 100% { background-color: #3d2914; color: inherit; } }
+        .flash { animation: flash 1.5s ease-out forwards; }
+        .changed { background-color: #3d2914; }
+        .loading { text-align: center; padding: 50px; color: #888; }
+        @media (max-width: 900px) { .container { flex-direction: column; } .sidebar { width: 100%; max-height: none; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="sidebar">
+            <h1>⚡ Simple Interest Loan Calculator</h1>
+            <p>Prototype showing valuation based on simple-interest loan calculations.</p>
+
+            <h2>Loan Principal ($):</h2>
+            <select id="loan-principal"></select>
+
+            <h2>Loan Interest Rate:</h2>
+            <select id="loan-interest-rate"></select>
+
+            <h2>Market Interest Rate:</h2>
+            <select id="market-interest-rate"></select>
+
+            <h2>Origination Fee:</h2>
+            <select id="origination-fee"></select>
+
+            <h2>Is Origination Fee Separate?</h2>
+            <div class="radio-group">
+                <label><input type="radio" name="orig-sep" value="false" checked> No</label>
+                <label><input type="radio" name="orig-sep" value="true"> Yes</label>
+            </div>
+
+            <div class="section-divider"></div>
+
+            <h2>Initial CVL:</h2>
+            <input type="number" id="initial-cvl" value="1.60" step="0.01">
+
+            <h2>Margin Call CVL:</h2>
+            <input type="number" id="margin-call-cvl" value="1.35" step="0.01">
+
+            <h2>Liquidation CVL:</h2>
+            <input type="number" id="liquidation-cvl" value="1.25" step="0.01">
+
+            <div class="section-divider"></div>
+
+            <h2>BTC Price ($):</h2>
+            <select id="btc-price"></select>
+
+            <h2>Start Date:</h2>
+            <input type="date" id="start-date" value="2024-01-01">
+
+            <h2>Duration (months):</h2>
+            <select id="duration">
+                <option value="3">3</option>
+                <option value="6">6</option>
+                <option value="12" selected>12</option>
+                <option value="24">24</option>
+                <option value="36">36</option>
+            </select>
+
+            <h2>Day Count Convention:</h2>
+            <select id="day-count-convention">
+                <option value="30/360">30/360</option>
+                <option value="30/365">30/365</option>
+                <option value="actual/360" selected>actual/360</option>
+                <option value="actual/365">actual/365</option>
+            </select>
+        </div>
+
+        <div class="main">
+            <div id="output" class="loading">Loading...</div>
+        </div>
+    </div>
+
+    <script>
+        let previousValues = {};
+        let changedKeys = new Set();
+
+        // Populate dropdowns
+        const principalSel = document.getElementById('loan-principal');
+        for (let p = 100000; p <= 10000000; p += 100000) {
+            const opt = document.createElement('option');
+            opt.value = p; opt.textContent = '$' + p.toLocaleString();
+            if (p === 1000000) opt.selected = true;
+            principalSel.appendChild(opt);
+        }
+
+        const loanRateSel = document.getElementById('loan-interest-rate');
+        for (let r = 0.08; r <= 0.16; r += 0.005) {
+            const opt = document.createElement('option');
+            opt.value = r.toFixed(3); opt.textContent = (r * 100).toFixed(2) + '%';
+            if (Math.abs(r - 0.10) < 0.001) opt.selected = true;
+            loanRateSel.appendChild(opt);
+        }
+
+        const marketRateSel = document.getElementById('market-interest-rate');
+        for (let r = 0.01; r <= 0.15; r += 0.005) {
+            const opt = document.createElement('option');
+            opt.value = r.toFixed(3); opt.textContent = (r * 100).toFixed(2) + '%';
+            if (Math.abs(r - 0.055) < 0.001) opt.selected = true;
+            marketRateSel.appendChild(opt);
+        }
+
+        const origFeeSel = document.getElementById('origination-fee');
+        for (let f = 0.005; f <= 0.03; f += 0.0025) {
+            const opt = document.createElement('option');
+            opt.value = f.toFixed(4); opt.textContent = (f * 100).toFixed(2) + '%';
+            if (Math.abs(f - 0.01) < 0.001) opt.selected = true;
+            origFeeSel.appendChild(opt);
+        }
+
+        const btcPriceSel = document.getElementById('btc-price');
+        for (let p = 30000; p <= 200000; p += 5000) {
+            const opt = document.createElement('option');
+            opt.value = p; opt.textContent = '$' + p.toLocaleString();
+            if (p === 100000) opt.selected = true;
+            btcPriceSel.appendChild(opt);
+        }
+
+        function formatCurrency(val) { return '$' + val.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+        function formatPct(val, dec = 2) { return (val * 100).toFixed(dec) + '%'; }
+
+        function getDaysInPeriod(convention) {
+            if (convention.startsWith('30/')) return 30;
+            return 30; // approximate for actual/
+        }
+
+        function getDaysPerYear(convention) {
+            if (convention.endsWith('/360')) return 360;
+            if (convention.endsWith('/365')) return 365;
+            return 365;
+        }
+
+        function calculate() {
+            const principal = parseFloat(document.getElementById('loan-principal').value);
+            const loanRate = parseFloat(document.getElementById('loan-interest-rate').value);
+            const marketRate = parseFloat(document.getElementById('market-interest-rate').value);
+            const origFee = parseFloat(document.getElementById('origination-fee').value);
+            const origSep = document.querySelector('input[name="orig-sep"]:checked').value === 'true';
+            const initialCvl = parseFloat(document.getElementById('initial-cvl').value);
+            const marginCallCvl = parseFloat(document.getElementById('margin-call-cvl').value);
+            const liqCvl = parseFloat(document.getElementById('liquidation-cvl').value);
+            const btcPrice = parseFloat(document.getElementById('btc-price').value);
+            const startDate = new Date(document.getElementById('start-date').value);
+            const duration = parseInt(document.getElementById('duration').value);
+            const dayCount = document.getElementById('day-count-convention').value;
+
+            const daysPerYear = getDaysPerYear(dayCount);
+            const totalDays = duration * 30; // simplified
+            const dcf = totalDays / daysPerYear;
+            const dailyRate = loanRate / daysPerYear;
+            const dailyInterest = principal * dailyRate;
+            const monthlyInterest = dailyInterest * 30;
+            const origFeeValue = origFee * principal;
+
+            let aprMin, aprMax;
+            if (origSep) {
+                aprMin = aprMax = origFee + loanRate * dcf;
+            } else {
+                aprMin = origFee * loanRate * dcf;
+                aprMax = loanRate * dcf;
+            }
+
+            const collateral = principal / btcPrice * initialCvl;
+            const collateralValue = principal * initialCvl;
+            const marginCallPrice = btcPrice / initialCvl * marginCallCvl;
+            const liqPrice = btcPrice / initialCvl * liqCvl;
+
+            // Simplified PV calculation
+            const totalInterest = dailyInterest * totalDays;
+            const totalCashflow = principal + totalInterest;
+            const pv = totalCashflow / Math.pow(1 + marketRate, dcf);
+            const npv = pv - principal;
+
+            // Simplified YTM (approximation)
+            const ytm = (totalCashflow / principal - 1) / dcf;
+
+            const endDate = new Date(startDate);
+            endDate.setMonth(endDate.getMonth() + duration);
+
+            const currentValues = {
+                principal: formatCurrency(principal),
+                loanRate: formatPct(loanRate),
+                marketRate: formatPct(marketRate),
+                origFee: formatPct(origFee),
+                origSep: origSep ? 'Yes' : 'No',
+                initialCvl: formatPct(initialCvl),
+                marginCallCvl: formatPct(marginCallCvl),
+                liqCvl: formatPct(liqCvl),
+                dayCount: dayCount,
+                duration: duration + ' months',
+                daysPerYear: daysPerYear,
+                dcf: dcf.toFixed(4),
+                btcPrice: formatCurrency(btcPrice),
+                collateral: collateral.toFixed(4) + ' BTC',
+                collateralValue: formatCurrency(collateralValue),
+                aprMin: formatPct(aprMin),
+                aprMax: formatPct(aprMax),
+                origFeeValue: formatCurrency(origFeeValue),
+                dailyRate: formatPct(dailyRate, 4),
+                dailyInterest: formatCurrency(dailyInterest),
+                monthlyInterest: formatCurrency(monthlyInterest),
+                totalInterest: formatCurrency(totalInterest),
+                finalPayment: formatCurrency(principal + monthlyInterest),
+                marginCallPrice: formatCurrency(marginCallPrice),
+                liqPrice: formatCurrency(liqPrice),
+                pv: formatCurrency(pv),
+                npv: formatCurrency(npv),
+                ytm: formatPct(ytm, 4),
+                startDate: startDate.toISOString().split('T')[0],
+                endDate: endDate.toISOString().split('T')[0],
+            };
+
+            const rows = [
+                { type: 'section', label: 'Inputs' },
+                { field: 'Loan Principal', value: currentValues.principal, key: 'principal' },
+                { field: 'Loan Interest Rate', value: currentValues.loanRate, key: 'loanRate' },
+                { field: 'Market Interest Rate', value: currentValues.marketRate, key: 'marketRate' },
+                { field: 'Origination Fee', value: currentValues.origFee, key: 'origFee' },
+                { field: 'Origination Separate?', value: currentValues.origSep, key: 'origSep' },
+                { field: 'Initial CVL', value: currentValues.initialCvl, key: 'initialCvl' },
+                { field: 'Margin Call CVL', value: currentValues.marginCallCvl, key: 'marginCallCvl' },
+                { field: 'Liquidation CVL', value: currentValues.liqCvl, key: 'liqCvl' },
+                { field: 'Day Count Convention', value: currentValues.dayCount, key: 'dayCount' },
+                { field: 'Duration', value: currentValues.duration, key: 'duration' },
+                { field: 'Days per Year', value: currentValues.daysPerYear, key: 'daysPerYear' },
+                { field: 'Day Count Factor', value: currentValues.dcf, key: 'dcf' },
+                { type: 'empty' },
+                { type: 'section', label: 'Outputs' },
+                { field: 'Start Date', value: currentValues.startDate, key: 'startDate' },
+                { field: 'End Date', value: currentValues.endDate, key: 'endDate' },
+                { field: 'BTC Price', value: currentValues.btcPrice, key: 'btcPrice', highlight: true },
+                { field: 'Collateral', value: currentValues.collateral, key: 'collateral', highlight: true },
+                { field: 'Collateral Value', value: currentValues.collateralValue, key: 'collateralValue', highlight: true },
+                { field: 'APR Min', value: currentValues.aprMin, key: 'aprMin', highlight: true },
+                { field: 'APR Max', value: currentValues.aprMax, key: 'aprMax', highlight: true },
+                { field: 'Origination Fee Value', value: currentValues.origFeeValue, key: 'origFeeValue' },
+                { field: 'Daily Interest Rate', value: currentValues.dailyRate, key: 'dailyRate' },
+                { field: 'Daily Interest', value: currentValues.dailyInterest, key: 'dailyInterest' },
+                { field: 'Monthly (30d) Interest', value: currentValues.monthlyInterest, key: 'monthlyInterest' },
+                { field: 'Total Interest', value: currentValues.totalInterest, key: 'totalInterest' },
+                { field: 'Final Payment', value: currentValues.finalPayment, key: 'finalPayment' },
+                { field: 'First Margin Call Price', value: currentValues.marginCallPrice, key: 'marginCallPrice', highlight: true },
+                { field: 'Liquidation Price', value: currentValues.liqPrice, key: 'liqPrice', highlight: true },
+                { type: 'empty' },
+                { type: 'section', label: 'Valuation' },
+                { field: 'Present Value', value: currentValues.pv, key: 'pv', highlight: true },
+                { field: 'Net Present Value', value: currentValues.npv, key: 'npv', highlight: true },
+                { field: 'Yield to Maturity', value: currentValues.ytm, key: 'ytm', highlight: true },
+            ];
+
+            let html = '<table><tbody>';
+            for (const row of rows) {
+                if (row.type === 'section') {
+                    html += `<tr class="section-header"><td colspan="2">${row.label}</td></tr>`;
+                } else if (row.type === 'empty') {
+                    html += '<tr><td>&nbsp;</td><td></td></tr>';
+                } else {
+                    const justChanged = previousValues[row.key] && previousValues[row.key] !== row.value;
+                    if (justChanged) changedKeys.add(row.key);
+                    const cellClass = justChanged ? 'flash' : (changedKeys.has(row.key) ? 'changed' : '');
+                    const rowClass = row.highlight ? ' class="output-highlight"' : '';
+                    const cellAttr = cellClass ? ` class="${cellClass}"` : '';
+                    html += `<tr${rowClass}><td>${row.field}</td><td${cellAttr}>${row.value}</td></tr>`;
+                }
+            }
+            html += '</tbody></table>';
+
+            document.getElementById('output').innerHTML = html;
+            previousValues = { ...currentValues };
+        }
+
+        // Initialize
+        calculate();
+
+        // Event listeners
+        document.querySelectorAll('select, input').forEach(el => {
+            el.addEventListener('change', calculate);
+            el.addEventListener('input', calculate);
+        });
+    </script>
+</body>
+</html>
